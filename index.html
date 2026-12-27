@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Древо развития</title>
+<link href="https://fonts.googleapis.com/css2?family=Alegreya:wght@700&family=Alegreya+Sans:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#e8eee4;--card:#fbfdf9;--ink:#183a2b;--line:#8aa08c;--done:#e3a21a;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#12241c;--card:#1c3428;--ink:#e6efe2;--line:#5f7a66;--done:#f0b535;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 "Alegreya Sans",sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:16px}
+h1{font:700 30px "Alegreya",serif;margin:0 auto 0 0}
+button,.btn{font:inherit;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer}
+progress{width:100%;height:8px;accent-color:var(--done)}
+#wrap{overflow:auto;padding:16px 16px 48px}
+#tree{width:max-content;margin:auto}
+ul{display:flex;justify-content:center;list-style:none;margin:0;padding:24px 0 0;position:relative}
+#tree>ul{padding:0}
+li{display:flex;flex-direction:column;align-items:center;position:relative;padding:24px 8px 0}
+#tree>ul>li{padding-top:0}
+li::before,li::after{content:"";position:absolute;top:0;width:50%;height:24px;border-top:2px solid var(--line)}
+li::before{right:50%}li::after{left:50%;border-left:2px solid var(--line)}
+li:first-child::before,li:last-child::after{border-top:0}
+li:last-child::before{border-right:2px solid var(--line)}
+li:last-child::after{border-left:0}
+li:only-child::before{border-right:2px solid var(--line)}
+#tree>ul>li::before,#tree>ul>li::after{display:none}
+li>ul::before{content:"";position:absolute;top:0;left:50%;height:24px;border-left:2px solid var(--line)}
+.node{width:140px;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center}
+.pic{width:88px;height:88px;border-radius:50%;border:4px solid var(--line);background:var(--card) center/cover;font-size:32px;padding:0}
+.done .pic{border-color:var(--done);box-shadow:0 0 0 4px color-mix(in srgb,var(--done) 30%,transparent)}
+.node b{overflow-wrap:anywhere}
+.done .check{background:var(--done);color:#1b1b12;border-color:var(--done)}
+dialog{width:min(380px,92vw);background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px}
+dialog label{display:block;margin-bottom:10px}
+dialog input[type=text],textarea{width:100%;font:inherit;padding:6px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Древо развития</h1>
+  <span id="count"></span>
+  <button id="export">Скачать копию</button>
+  <label class="btn">Загрузить копию<input id="import" type="file" accept=".json" hidden></label>
+  <progress id="bar" max="1" value="0"></progress>
+</header>
+<div id="wrap"><div id="tree"></div></div>
+<dialog id="dlg">
+  <label>Название<input type="text" id="title"></label>
+  <label>Описание<textarea id="text" rows="4"></textarea></label>
+  <label>Картинка<br><input type="file" id="img" accept="image/*"></label>
+  <div class="row">
+    <button id="noimg">Убрать картинку</button>
+    <button id="add">Добавить ветку</button>
+    <button id="del">Удалить ветку</button>
+    <button id="close">Закрыть</button>
+  </div>
+</dialog>
+<script>
+const KEY='skill-tree-v1', $=id=>document.getElementById(id);
+const make=(title,children=[])=>({title,text:'',img:'',done:false,children});
+let root=make('Начало',[make('Первый навык',[make('Следующий шаг')]),make('Второй навык')]);
+let current, parent;
+
+function valid(n){
+  return n&&typeof n.title==='string'&&Array.isArray(n.children)&&n.children.every(valid);
+}
+try{const s=JSON.parse(localStorage.getItem(KEY));if(valid(s))root=s}catch(e){}
+
+function save(){
+  try{localStorage.setItem(KEY,JSON.stringify(root))}
+  catch(e){alert('Не удалось сохранить: возможно, картинки заняли всю память. Скачайте копию.')}
+}
+function el(tag,cls,text){
+  const e=document.createElement(tag);
+  if(cls)e.className=cls;
+  if(text)e.textContent=text;
+  return e;
+}
+function render(){
+  let all=0,done=0;
+  function item(n,p){
+    all++;if(n.done)done++;
+    const li=el('li'),box=el('div','node'+(n.done?' done':''));
+    const pic=el('button','pic',n.img?'':'🌱');
+    if(n.img)pic.style.backgroundImage=`url("${encodeURI(n.img)}")`;
+    pic.title='Изменить';
+    pic.onclick=()=>open(n,p);
+    const check=el('button','check',n.done?'✓ Выполнено':'Выполнить');
+    check.onclick=()=>{n.done=!n.done;save();render()};
+    box.append(pic,el('b','',n.title),check);
+    li.append(box);
+    if(n.children.length){
+      const ul=el('ul');
+      n.children.forEach(c=>ul.append(item(c,n)));
+      li.append(ul);
+    }
+    return li;
+  }
+  const ul=el('ul');ul.append(item(root,null));
+  $('tree').replaceChildren(ul);
+  $('count').textContent=`Выполнено ${done} из ${all}`;
+  $('bar').value=done/all;
+}
+function open(n,p){
+  current=n;parent=p;
+  $('title').value=n.title;$('text').value=n.text;$('img').value='';
+  $('del').hidden=!p;$('del').textContent='Удалить ветку';
+  $('dlg').showModal();
+}
+function update(){save();render()}
+$('title').oninput=e=>{current.title=e.target.value;update()};
+$('text').oninput=e=>{current.text=e.target.value;update()};
+$('img').onchange=e=>{
+  const file=e.target.files[0],target=current;
+  if(!file)return;
+  const image=new Image();
+  image.onload=()=>{
+    const c=document.createElement('canvas');c.width=c.height=200;
+    const side=Math.min(image.width,image.height);
+    c.getContext('2d').drawImage(image,(image.width-side)/2,(image.height-side)/2,side,side,0,0,200,200);
+    target.img=c.toDataURL('image/webp',.8);
+    URL.revokeObjectURL(image.src);
+    update();
+  };
+  image.onerror=()=>alert('Этот файл не открывается как картинка.');
+  image.src=URL.createObjectURL(file);
+};
+$('noimg').onclick=()=>{current.img='';update()};
+$('add').onclick=()=>{
+  const n=make('Новая ветка'),p=current;
+  p.children.push(n);update();
+  $('dlg').close();open(n,p);
+};
+$('del').onclick=e=>{
+  if(e.target.textContent==='Удалить ветку'){e.target.textContent='Точно удалить?';return}
+  parent.children.splice(parent.children.indexOf(current),1);
+  $('dlg').close();update();
+};
+$('close').onclick=()=>$('dlg').close();
+$('export').onclick=()=>{
+  const a=el('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(root)],{type:'application/json'}));
+  a.download='my-tree.json';a.click();
+};
+$('import').onchange=async e=>{
+  try{
+    const data=JSON.parse(await e.target.files[0].text());
+    if(!valid(data))throw 0;
+    root=data;update();
+  }catch(err){alert('Это не файл сохранённого дерева.')}
+  e.target.value='';
+};
+render();
+</script>
+</body>
+</html>
