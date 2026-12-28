@@ -37,17 +37,34 @@ dialog{width:min(380px,92vw);background:var(--card);color:var(--ink);border:1px 
 dialog label{display:block;margin-bottom:10px}
 dialog input[type=text],textarea{width:100%;font:inherit;padding:6px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+#wrap{touch-action:pan-x pan-y;min-height:70vh}
+#zoom{position:fixed;right:12px;bottom:12px;display:flex;gap:6px}
+#zoom button{min-width:44px;height:44px}
+#vimg{display:block;max-width:100%;max-height:60vh;margin:auto;border-radius:8px}
+#vtext{white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
 <header>
   <h1>Древо развития</h1>
   <span id="count"></span>
+  <button id="share">Поделиться</button>
   <button id="export">Скачать копию</button>
   <label class="btn">Загрузить копию<input id="import" type="file" accept=".json" hidden></label>
   <progress id="bar" max="1" value="0"></progress>
 </header>
 <div id="wrap"><div id="tree"></div></div>
+<div id="zoom">
+  <button id="out" aria-label="Отдалить">−</button>
+  <button id="reset" aria-label="Обычный масштаб">100%</button>
+  <button id="in" aria-label="Приблизить">+</button>
+</div>
+<dialog id="view">
+  <img id="vimg" alt="">
+  <h2 id="vtitle"></h2>
+  <p id="vtext"></p>
+  <div class="row"><button id="vedit">Изменить</button><button id="vclose">Закрыть</button></div>
+</dialog>
 <dialog id="dlg">
   <label>Название<input type="text" id="title"></label>
   <label>Описание<textarea id="text" rows="4"></textarea></label>
@@ -87,8 +104,8 @@ function render(){
     const li=el('li'),box=el('div','node'+(n.done?' done':''));
     const pic=el('button','pic',n.img?'':'🌱');
     if(n.img)pic.style.backgroundImage=`url("${encodeURI(n.img)}")`;
-    pic.title='Изменить';
-    pic.onclick=()=>open(n,p);
+    pic.title='Посмотреть';
+    pic.onclick=()=>show(n,p);
     const check=el('button','check',n.done?'✓ Выполнено':'Выполнить');
     check.onclick=()=>{n.done=!n.done;save();render()};
     box.append(pic,el('b','',n.title),check);
@@ -119,9 +136,10 @@ $('img').onchange=e=>{
   if(!file)return;
   const image=new Image();
   image.onload=()=>{
-    const c=document.createElement('canvas');c.width=c.height=200;
-    const side=Math.min(image.width,image.height);
-    c.getContext('2d').drawImage(image,(image.width-side)/2,(image.height-side)/2,side,side,0,0,200,200);
+    const k=Math.min(1,900/Math.max(image.width,image.height));
+    const c=document.createElement('canvas');
+    c.width=Math.round(image.width*k);c.height=Math.round(image.height*k);
+    c.getContext('2d').drawImage(image,0,0,c.width,c.height);
     target.img=c.toDataURL('image/webp',.8);
     URL.revokeObjectURL(image.src);
     update();
@@ -154,7 +172,66 @@ $('import').onchange=async e=>{
   }catch(err){alert('Это не файл сохранённого дерева.')}
   e.target.value='';
 };
+function show(n,p){
+  $('vimg').hidden=!n.img;
+  if(n.img)$('vimg').src=n.img;
+  $('vtitle').textContent=n.title;
+  $('vtext').textContent=n.text;
+  $('vedit').onclick=()=>{$('view').close();open(n,p)};
+  $('view').showModal();
+}
+$('vclose').onclick=()=>$('view').close();
+
+let scale=1;
+function zoom(v){
+  const w=$('wrap'),old=scale;
+  scale=Math.min(2,Math.max(.3,v));
+  const x=w.scrollLeft+w.clientWidth/2;
+  $('tree').style.zoom=scale;
+  w.scrollLeft=x*scale/old-w.clientWidth/2;
+  $('reset').textContent=Math.round(scale*100)+'%';
+}
+$('in').onclick=()=>zoom(scale+.15);
+$('out').onclick=()=>zoom(scale-.15);
+$('reset').onclick=()=>zoom(1);
+let dist=0;
+const gap=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
+$('wrap').addEventListener('touchstart',e=>{if(e.touches.length===2)dist=gap(e.touches)},{passive:true});
+$('wrap').addEventListener('touchmove',e=>{
+  if(e.touches.length!==2||!dist)return;
+  e.preventDefault();
+  const d=gap(e.touches);zoom(scale*d/dist);dist=d;
+},{passive:false});
+
+async function pipe(bytes,stream){
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+}
+$('share').onclick=async()=>{
+  const json=JSON.stringify(root,(k,v)=>k==='img'?'':v);
+  const bytes=await pipe(new TextEncoder().encode(json),new CompressionStream('deflate-raw'));
+  const code=btoa(Array.from(bytes,b=>String.fromCharCode(b)).join('')).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  const url=location.href.split('#')[0]+'#tree='+code;
+  try{
+    if(navigator.share)await navigator.share({title:'Древо развития',url});
+    else{await navigator.clipboard.writeText(url);alert('Ссылка скопирована.')}
+  }catch(e){
+    if(e.name!=='AbortError')prompt('Скопируйте ссылку:',url);
+  }
+};
+async function fromLink(){
+  if(!location.hash.startsWith('#tree='))return;
+  try{
+    const bin=atob(location.hash.slice(6).replace(/-/g,'+').replace(/_/g,'/'));
+    const bytes=await pipe(Uint8Array.from(bin,c=>c.charCodeAt(0)),new DecompressionStream('deflate-raw'));
+    const data=JSON.parse(new TextDecoder().decode(bytes));
+    if(!valid(data))throw 0;
+    if(confirm('Открыть дерево из ссылки? Оно заменит ваше дерево вместе с картинками. Чтобы сохранить своё, нажмите «Отмена» и скачайте копию.')){root=data;update()}
+  }catch(e){alert('Ссылка повреждена или скопирована не полностью.')}
+  history.replaceState(null,'',location.pathname+location.search);
+}
+window.onhashchange=fromLink;
 render();
+fromLink();
 </script>
 </body>
 </html>
